@@ -1,0 +1,45 @@
+genomon_mutation_filter
+
+
+v0.2.1 2022/12/28
+
+###realignment###
+
+新機能
+*--mapping_qualityオプションの追加(default: 1)
+　これまでのvariantPairNum_normalに相当する、mapping quality=0のリードも含めたnormalでのvariant read数は
+　variantPairNum_normal_allmapq列に出力するようにした。
+*--base_qualityオプションの追加(default: 0)
+ SNVの場合は、qualityが指定した数値以下のbaseはNに置換されてからrealignmentされる。
+ indelの場合は予期せぬ結果を招くため置換しない。
+*--mutation_clusterオプションの追加 (default: 4)
+ 問題としている変異の前後2塩基ずつ以外でのvariant baseの数が指定した数値以上のリードを除外してカウントした数を
+ Num_tumor(mutcluster)列に[ref],[alt],[other]の形式で出力する。
+ 潜在的にqualityが悪いと考えられるリードを除外するために有用かもしれない。
+*--removedup_byumiオプションの追加
+ 指定するとUMIをもとにduplicateの可能性が高いリードを除去して計算する（技術情報参照）。
+ low-inputでduplicate rateが高いサンプルでアーチファクトを減らす効果がある。
+ このオプションを指定した場合、--removedup_thres(default: 4)によって指定した数までのinsert長のゆらぎをduplicateとし判断する。
+*strandratio(realignment)行を出力するように修正
+*Num_mapq0_tumor / Rate_mapq0_tumor列の出力
+　腫瘍サンプルにおけるmapping quality = 0のリード数とその割合をそれぞれ出力する。
+*indelが繰り返し配列で起きている場合にNum_Repeat列の出力
+　indelが繰り返し配列で起きている場合、リファレンスゲノムにおける繰り返し配列とその回数を[repeat unit]:[repeat number]で出力する。
+*SNVにおいて、近くにindelが存在し、そのindelで当SNVが説明できる場合、indelで説明できないSNVの数とそのindelの情報を
+　varNum_tumor_withindel / indel_info列に出力
+
+修正点
+*変異箇所がread1とread2でoverlapしており、read1とread2で食い違う場合の変異リードのカウントの方法を修正
+ これまではread1がref、read2がaltに当てはまる場合、ref,alt両方+1となっていた->otherにカウントするように変更
+ なお、read1がalt、read2がother(refともaltとも言い切れない)場合にはaltにカウントする
+*readを抽出する際に、問題となっている変異箇所の前後2塩基まで含めて抽出する(技術情報2参照)
+
+###breakpoint###
+修正
+*hardclipは無視して、soft-clipのみカウント
+ (prism pipelineではhardclipはtrimされたadaptorを示すため)
+
+    
+    
+#技術情報
+varNum_tumor_withindel列出力のためにSNVの全ての行に対してsamtools mpileupを行っている。これがおそらく原因で、mutfilterにかかる時間は旧モジュールと比較して長くなっている。修正したいが、python2で使用しているpysamのバージョンではpileupColumnsにget_query_sequencesなどのプロパティが存在しないため、難航している。
