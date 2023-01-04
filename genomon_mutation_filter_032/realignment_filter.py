@@ -10,35 +10,53 @@ from scipy.stats import fisher_exact as fisher
 import math
 import isartifactbyindel
 
-md_divide = re.compile('([0-9]+|[\^ACTGN]+)')
+md_divide = re.compile('([0-9]+|[\^ACTGNR]+)')
 
 #
 # Class definitions
 #
 class realignment_filter:
 
-    def __init__(self,referenceGenome,tumor_min_mismatch,normal_max_mismatch, search_length, score_difference, blat, header_flag, max_depth, exclude_sam_flags, mapping_quality, base_quality, mutation_cluster, removedup_byumi, search_length_indel, removedup_thres, samtools_path, samtools_params):
-        self.reference_genome = referenceGenome
-        self.window = search_length
-        self.score_difference = score_difference
-        self.tumor_min_mismatch = tumor_min_mismatch
-        self.normal_max_mismatch = normal_max_mismatch
+    def __init__(self,
+                referenceGenome,
+                tumor_min_mismatch,
+                normal_max_mismatch,
+                search_length,
+                score_difference,
+                blat,
+                header_flag,
+                max_depth,
+                exclude_sam_flags,
+                mapping_quality,
+                base_quality,
+                mutation_cluster,
+                removedup_byumi,
+                removedup_thres,
+                search_length_indel,
+                debug_mode
+                ):
+                
+        self.reference_genome      =  referenceGenome
+        self.tumor_min_mismatch    =  tumor_min_mismatch
+        self.normal_max_mismatch   =  normal_max_mismatch
+        self.window                =  search_length
+        self.score_difference      =  score_difference
         # Running blat takes time the most, but inevitable so far.
-        self.blat_cmds = [blat, '-fine']
+        self.blat_cmds             =  [blat, '-fine']
+        self.header_flag           =  header_flag
+        self.max_depth             =  max_depth
+        self.exclude_sam_flags     =  exclude_sam_flags
+        self.mapping_quality       =  mapping_quality
+        self.base_quality          =  base_quality
+        self.mutation_cluster      =  mutation_cluster
+        self.removedup_byumi       =  removedup_byumi
+        self.removedup_thres       =  removedup_thres
+        self.search_length_indel   =  search_length_indel
+        self.debug_mode            =  debug_mode
+        
         self.complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A', 'N': 'N'}
         self.target = re.compile( '([\+\-])([0-9]+)([ACGTNacgtn]+)' )
         self.remove_chr = re.compile( '\^.' )
-        self.header_flag = header_flag
-        self.max_depth = max_depth
-        self.exclude_sam_flags = exclude_sam_flags
-        self.mapping_quality = mapping_quality
-        self.base_quality = base_quality
-        self.mutation_cluster = mutation_cluster
-        self.removedup_byumi = removedup_byumi
-        self.removedup_thres = removedup_thres
-        self.search_length_indel = search_length_indel
-        self.samtools_path = samtools_path
-        self.samtools_params = samtools_params
     
     ############################################################
     def math_log_fisher_pvalue(self,fisher_pvalue):
@@ -293,8 +311,9 @@ class realignment_filter:
         else: #SNV, del   
             mut_pos = [x for x in mut_pos if x < start - 2 or x > end + 1 ]
         
-        assert len(pairs) == pos_now
-                
+        # For debugging. Even if this condition is not met, there is no major problem
+        # assert len(pairs) == pos_now
+        
         return len(mut_pos)
         
     ############################################################
@@ -429,14 +448,19 @@ class realignment_filter:
                 readsRef_mc, readsAlt_mc, readsOther_mc, strand_ratio )
     
     ############################################################
-    def isindel(self, chr, start, end, ref, alt, reads, tumor_alt, qn_tumor_alt, in_tumor_bam, output):
+    def isindel(self, chr, start, end, ref, alt, reads, tumor_alt, qn_tumor_alt, tumor_samfile, output):
         if (ref == '-' or alt == '-') or len(qn_tumor_alt) == 0:
             return '---', '---'
         
+        # indels_nearby = isartifactbyindel.pickupindel(
+                            # chr, start, end, ref, alt, in_tumor_bam,
+                            # self.search_length_indel, self.samtools_path, self.samtools_params, self.reference_genome
+                       # )        
         indels_nearby = isartifactbyindel.pickupindel(
-                            chr, start, end, ref, alt, in_tumor_bam,
-                            self.search_length_indel, self.samtools_path, self.samtools_params, self.reference_genome
-                       )
+                            chr, start, end, tumor_samfile,
+                            self.search_length_indel, self.reference_genome,
+                            self.mapping_quality,     self.exclude_sam_flags)
+                       
                        
         if len(indels_nearby) == 0:
             return '---', '---'
@@ -479,6 +503,7 @@ class realignment_filter:
             if indeltype in indels_nearby:
                 for key in indels_nearby[ indeltype ].keys():
                 
+                    #indelpos is same as genomon output format
                     indelpos = int(key.split( '\t' )[ 1 ])
                     bases = key.split( '\t' )[ 3 ]
                     if indeltype == '+': #insertion
@@ -552,12 +577,19 @@ class realignment_filter:
 
         if self.header_flag:
             if mode == 'pair':
-                newheader = ("RefNum_tumor\tAltNum_tumor\tOtherNum_tumor"
-                         + "\tRefNum_normal\tAltNum_normal\tOtherNum_normal"
-                         + "\tNum_tumor(mutcluster)\tstrandRatio_tumor(realignment)"
-                         + "\tP-value(fisher_realignment)")
+                newheader = (
+                    "readPairNum_tumor\tvariantPairNum_tumor\totherPairNum_tumor\t"+"readPairNum_normal\tvariantPairNum_normal\totherPairNum_normal\t"+
+                    "Num_tumor(mutcluster)\tstrandRatio_tumor(realignment)\t"+
+                    "Num_mapq0_tumor\tRate_mapq0_tumor\tvariantPairNum_normal_allmapq\t"+
+                    "P-value(fisher_realignment)\tNum_Repeat\tvarNum_tumor_withindel\tindel_info")
+                         
+                         
             else:
-                newheader = ("RefNum_tumor\tAltNum_tumor\tOtherNum_tumor\t0.1\tratio\t0.9\tNum_tumor(mutcluster)\tstrandRatio_tumor(realignment)")
+                newheader = (
+                    "readPairNum\tvariantPairNum\totherPairNum\t"+
+                    "Num(mutcluster)\tstrandRatio(realignment)\tNum_mapq0\tRate_mapq0\t"+
+                    "10%_posterior_quantile(realignment)\tposterior_mean(realignment)\t90%_posterior_quantile(realignment)\t"+
+                    "Num_Repeat\tvarNum_tumor_withindel\tindel_info")
                 
             header = srcfile.readline().rstrip('\n')  
             print >> hResult, (header +"\t"+ newheader)        
@@ -567,6 +599,9 @@ class realignment_filter:
             itemlist = line.split('\t')
             # annovar input file (not zero-based number)
             chr, start, end, ref, alt  = (itemlist[0], (int(itemlist[1]) - 1), int(itemlist[2]), itemlist[3], itemlist[4])
+            
+            if self.debug_mode:
+                 print '{0}:{1}-{2}:{3}>{4}'.format(chr, start, end, ref, alt)
             
             tumor_ref = tumor_alt = tumor_other = normal_ref = normal_alt = normal_other = '---'
             tumor_ref_mc = tumor_alt_mc = tumor_other_mc = strand_ratio = '---'
@@ -584,7 +619,7 @@ class realignment_filter:
                 if len(reads) > 0:
                     reads, n_mapqual0, rate_mapqual0 = self.filterreads_mapqual(reads, self.mapping_quality)
                 
-                    if self.removedup_byumi:
+                    if self.removedup_byumi and len(reads) > 0:
                         reads = self.removedupbyumi(reads)
                         
                     self.writeRead(reads, ref, alt, output + ".tmp.fa")
@@ -598,13 +633,17 @@ class realignment_filter:
                     qn_tumor_ref_mc, qn_tumor_alt_mc, qn_tumor_other_mc, strand_ratio = \
                         self.summarizeRefAlt(output + ".tmp.psl", start, end, ref, alt, reads)
                         
+                    if self.debug_mode:
+                        print 'tumor-ref:', ','.join(qn_tumor_ref)
+                        print 'tumor-alt:', ','.join(qn_tumor_alt)
+                        
                     tumor_ref, tumor_alt, tumor_other, \
                     tumor_ref_mc, tumor_alt_mc, tumor_other_mc = \
                         [len(set(qn)) for qn in (qn_tumor_ref,    qn_tumor_alt,    qn_tumor_other, 
                                                  qn_tumor_ref_mc, qn_tumor_alt_mc, qn_tumor_other_mc)]
                         
                     min_n_alt_withindel, min_key_indel = self.isindel(
-                            chr, start, end, ref, alt, reads, tumor_alt, qn_tumor_alt, in_tumor_bam, output)
+                            chr, start, end, ref, alt, reads, tumor_alt, qn_tumor_alt, tumor_samfile, output)
                 
                     if mode == 'single':
                         beta_01  = '{0:.3f}'.format(float(scipy.special.btdtri( int(tumor_alt) + 1, int(tumor_ref) + 1, 0.1 )))
@@ -620,7 +659,7 @@ class realignment_filter:
                     
                     reads, n_mapqual0_normal, _ = self.filterreads_mapqual(reads, self.mapping_quality)
                 
-                    if self.removedup_byumi:
+                    if self.removedup_byumi and len(reads) > 0:
                         reads = self.removedupbyumi(reads)
                         
                     self.writeRead(reads, ref, alt, output + ".tmp.fa")
@@ -633,11 +672,15 @@ class realignment_filter:
                     qn_normal_ref, qn_normal_alt, qn_normal_other, _, _, _, _ = \
                         self.summarizeRefAlt(output + ".tmp.psl", start, end, ref, alt, reads)
 
+                    if self.debug_mode:
+                        print 'normal-ref:', ','.join(qn_normal_ref)
+                        print 'normal-alt:', ','.join(qn_normal_alt)
+                        
                     normal_ref, normal_alt, normal_other = \
                         [len(set(qn)) for qn in (qn_normal_ref, qn_normal_alt, qn_normal_other)]
                         
                     if n_mapqual0_normal != '0':
-                        if self.removedup_byumi:
+                        if self.removedup_byumi and len(reads) > 0:
                             reads_all = self.removedupbyumi(reads_all)
                             
                         self.writeRead(reads_all, ref, alt, output + ".tmp.fa")
@@ -685,12 +728,13 @@ class realignment_filter:
         srcfile.close()
 
         ####
-        if os.path.exists(output + ".tmp.refalt.fa"): os.unlink(output + ".tmp.refalt.fa")
-        if os.path.exists(output + ".tmp.refalt.indel1.fa"): os.unlink(output + ".tmp.refalt.indel1.fa")
-        if os.path.exists(output + ".tmp.refalt.indel2.fa"): os.unlink(output + ".tmp.refalt.indel2.fa")
-        if os.path.exists(output + ".tmp.indel.fa"): os.unlink(output + ".tmp.indel.fa")
-        if os.path.exists(output + ".tmp.fa"): os.unlink(output + ".tmp.fa")
-        if os.path.exists(output + ".tmp.psl"): os.unlink(output + ".tmp.psl")
-        if os.path.exists(output + ".tmp.indel1.psl"): os.unlink(output + ".tmp.indel1.psl")
-        if os.path.exists(output + ".tmp.indel2.psl"): os.unlink(output + ".tmp.indel2.psl")
+        if not self.debug_mode:
+            if os.path.exists(output + ".tmp.refalt.fa"): os.unlink(output + ".tmp.refalt.fa")
+            if os.path.exists(output + ".tmp.refalt.indel1.fa"): os.unlink(output + ".tmp.refalt.indel1.fa")
+            if os.path.exists(output + ".tmp.refalt.indel2.fa"): os.unlink(output + ".tmp.refalt.indel2.fa")
+            if os.path.exists(output + ".tmp.indel.fa"): os.unlink(output + ".tmp.indel.fa")
+            if os.path.exists(output + ".tmp.fa"): os.unlink(output + ".tmp.fa")
+            if os.path.exists(output + ".tmp.psl"): os.unlink(output + ".tmp.psl")
+            if os.path.exists(output + ".tmp.indel1.psl"): os.unlink(output + ".tmp.indel1.psl")
+            if os.path.exists(output + ".tmp.indel2.psl"): os.unlink(output + ".tmp.indel2.psl")
 

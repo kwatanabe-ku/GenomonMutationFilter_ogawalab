@@ -9,81 +9,84 @@ from operator import itemgetter
 target = re.compile( '([\+\-])([0-9]+)([ACGTNacgtn]+)' )
 remove_chr = re.compile( '\^.' )
 
+# at least 2 reads support indel
 min_indel = 2
 
 ############################################################
-# It is difficult to use pileup to detect indels in this version of pysam,
-# because PileupColumn does not have "get_query_sequences" or "get_query_names",
-# and it is complicated to detect indel bases.
-def pickupindel(chr, start, end, ref, alt, in_bam, search_length, samtools_path, samtools_params, reference_genome):
-    max_mismatch_count = 0
-    max_mismatch_rate = 0
+def ReadRefGenome(chr, start, end, reference_genome):
+    #1-indexed
+    grange = "{}:{}-{}".format(chr, start, end)
+    items = pysam.faidx(reference_genome, grange).strip('\n').split('\n')
+    bases = [x for x in items if x[0] != '>'][0]
     
-    region = chr +":"+str(max(0, (start - search_length + 1))) +"-"+ str(end + search_length)
-
-    cmd_list = [samtools_path,'mpileup','--output-QNAME','-x','-f',reference_genome]
-    cmd_list.extend(samtools_params.split(" "))
-    cmd_list.extend(['-r', region, in_bam])
+    return bases
         
-    FNULL = open(os.devnull, 'w')
-    
-    indel = auto_vivification()
+############################################################
+def pickupindel(chr, start, end, bamfile, search_length, reference_genome, mapping_quality_thres, exclude_sam_flags):
 
-    pileup = subprocess.Popen(cmd_list, stdout=subprocess.PIPE, stderr = FNULL)
-    end_of_pipe = pileup.stdout
-    for mpileup in end_of_pipe:
-    
-        mp_list = str( mpileup.translate( None, '\n' ) ).split( '\t' )
-        mp_list_len = len( mp_list )
-        coordinate = mp_list[ 0:3 ]
+    indel           = auto_vivification()
+    indels_multiple = auto_vivification()
 
-        if mp_list[ 3 ] == '0':
-            continue
+    #exclude sam flags and MAPQ threshold
+    reads = list(bamfile.fetch(chr, start-search_length, end+search_length))
+    reads = [read for read in reads
+                if read.flag & exclude_sam_flags == 0 and \
+                   read.mapping_quality >= mapping_quality_thres
+            ]
+    reads_indel = [read for read in reads if len(read.get_blocks()) > 1]
+    
+    if len(reads_indel) > 1:
+        for read in reads_indel:
+            blocks = read.get_blocks()
+            qname  = read.qname
             
-        if mp_list[ 4 ].count('+') + mp_list[ 4 ].count('-') < min_indel:
-            continue
-        
-        depth       = mp_list[ 3 ]
-        read_bases  = mp_list[ 4 ]
-        qual_list   = mp_list[ 5 ]
-        qnames      = mp_list[ 6 ]
-        qname_list  = qnames.split(',')
-        
-        read_bases = remove_chr.sub( '', read_bases )
-        read_bases = read_bases.translate( None, '$' ) 
-
-        deleted = 0
-        iter = target.finditer( read_bases )
-        for m in iter:
-            site = m.start()
-            indeltype = m.group( 1 )
-            num = m.group( 2 )
-            bases = m.group( 3 )[ 0:int( num ) ]
-            k_base_before = site - deleted - 1
-            baseqname = qname_list[ k_base_before ]
-    
-            key = '\t'.join( coordinate + [ bases.upper() ] )
-            if indeltype in indel and key in indel[ indeltype ]:
-                indel[ indeltype ][ key ].append(baseqname)
-            else:
-                indel[ indeltype ][ key ] = [baseqname]
-    
-            read_bases = read_bases[ 0:site - deleted ] + read_bases[ site + int(num) + len( num ) + 1 - deleted: ]
-            deleted += 1 + len( num ) + int( num )
-
-
-    for indeltype in ( '+', '-' ):
-        if indeltype in indel:
-            for key in indel[ indeltype ].keys():
-                indel[ indeltype ][ key ] = len(set(indel[ indeltype ][ key ]))
+            for k, block in enumerate(blocks[:-1]):
+                indel_start = block[1] # the base before deletion (=0-indexed)
                 
-            for key in indel[ indeltype ].keys():
-                if indel[ indeltype ][ key ] < min_indel:
-                    del indel[ indeltype ][ key ]
+                if indel_start < start-search_length or end+search_length < indel_start:
+                    continue
                 
-    FNULL.close()
-    
-    return indel # index is the base before indel
+                #deletion
+                if block[1] < blocks[k+1][0]:
+                    indel_bases = 'N'*( blocks[k+1][0] - block[1] ) # you not need know exact bases.
+                    key = '\t'.join( [chr, str(indel_start), "", indel_bases] )
+                    indel_type  = '-'
+                
+                #insertion
+                else:
+                    aligned_pairs = read.get_aligned_pairs()
+                    query_pos = [x[0] for x in aligned_pairs]
+                    ref_pos   = [x[1] for x in aligned_pairs]
+                    insertion_query_pos = ( query_pos[ref_pos.index(indel_start-1) + 1], 
+                                            query_pos[ref_pos.index(indel_start)   - 1] )
+                    indel_bases = read.query_sequence[
+                                            insertion_query_pos[0]:insertion_query_pos[1]+1 ].upper()
+                    key = '\t'.join( [chr, str(indel_start), "", indel_bases] )
+                    indel_type  = '+'
+                    
+                if indel_type in indel.keys() and \
+                   key in indel[indel_type].keys():
+                    indel[indel_type][key].append(qname)
+                    
+                else:
+                    indel[indel_type][key] = [qname]                    
+
+        for indeltype in ( '+', '-' ):
+            if indeltype in indel:
+                for key in indel[ indeltype ].keys():
+                    n_indel = len(set(indel[ indeltype ][ key ]))
+                    if n_indel >= min_indel:
+                        # Reading fasta only in deletion with reads more than min_indel, to minimize reading.
+                        if indeltype == '-':
+                            start = int(key.split('\t')[1]) + 1
+                            end   = start + len(key.split('\t')[3]) - 1
+                            bases = ReadRefGenome(chr, start, end, reference_genome)
+                            key   = '\t'.join( key.split('\t')[:3] + [bases] )
+                    
+                        indels_multiple[ indeltype ][ key ] = n_indel
+                          
+    return indels_multiple
+
     
 ############################################################
 def makeseq(refseq, starts, refs, alts, start_original, window):

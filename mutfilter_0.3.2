@@ -4,17 +4,15 @@ import datetime, sys
 if 'realignment' in sys.argv:
 	print 'start mutfilter:', datetime.datetime.now()
 
-import argparse
-import sys
-import os
-sys.path = [os.path.dirname(os.path.abspath(__file__)) + '/genomon_mutation_filter_031'] + sys.path
+import os, sys
+sys.path = [os.path.dirname(__file__)+'/genomon_mutation_filter_032'] + sys.path
 
-from genomon_mutation_filter_031.run import *
+from genomon_mutation_filter_032.run import *
 
 ####################
 # top level parser
 parser = argparse.ArgumentParser( description = 'genomon_mutation_filter' )
-parser.add_argument("--version", action = "version", version = "GenomonMutationFilter-0.3.1")
+parser.add_argument("--version", action = "version", version = "GenomonMutationFilter-0.3.2")
 subparsers = parser.add_subparsers()
 
 
@@ -44,7 +42,10 @@ parse_parser.add_argument( '--removedup_byumi', action="store_true",  default=Fa
 parse_parser.add_argument( '--removedup_thres', metavar = "removedup_thres", default='4', type=int)
 #for indel check
 parse_parser.add_argument( '--search_length_indel', metavar = "search_length_indel", default='40', type=int)
-parse_parser.add_argument( '--samtools_path', type = str, default = None, required = True)
+parse_parser.add_argument( '--debug', action="store_true",  default=False,  dest='debug')
+
+#since v0.3.2, samtools and these options are not used.
+parse_parser.add_argument( '--samtools_path', type = str, default = None)
 parse_parser.add_argument( '--samtools_params', type = str, default = "-q 20 -BQ0 -d 10000000")
 parse_parser.set_defaults(func = run_realignment_filter)
 
