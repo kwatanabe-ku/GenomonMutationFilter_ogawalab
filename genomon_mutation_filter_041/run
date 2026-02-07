@@ -1,4 +1,4 @@
-#!/usr/local/bin/python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
 import datetime, sys
@@ -8,17 +8,17 @@ if 'realignment' in sys.argv:
 import os, sys, argparse
 sys.path = [os.path.dirname(__file__)] + sys.path
 
-
 ####################
 # top level parser
 parser = argparse.ArgumentParser( description = 'genomon_mutation_filter' )
-parser.add_argument("--version", action = "version", version = "GenomonMutationFilter-0.4.0")
+parser.add_argument("--version", action = "version", version = "GenomonMutationFilter-0.4.1")
 if '--version' in sys.argv:
 	args = parser.parse_args()
 	
 from run_main import *
 
 subparsers = parser.add_subparsers()
+
 
 
 ####################
@@ -51,13 +51,23 @@ parse_parser.add_argument( '--removedup_thres', metavar = "removedup_thres", def
 parse_parser.add_argument( '--cruciform_filter', action="store_true", default=False, dest='cruciform_filter')
 parse_parser.add_argument( '--cruciform_search_window', metavar = "cruciform_search_window", default='100', type=int)
 parse_parser.add_argument( '--cruciform_min_matchrate', metavar = "cruciform_min_matchrate", default='0.9', type=float)
+
+parse_parser.add_argument( '--calc_as_xs', action="store_true", default=False,  dest='calc_as_xs')
 #for indel check
 parse_parser.add_argument( '--search_length_indel', metavar = "search_length_indel", default='40', type=int)
 parse_parser.add_argument( '--debug', action="store_true",  default=False,  dest='debug')
 
+#####Fix:v0.4.1 20240425: realingnment algorithm
+#####Fix:v0.4.1 20241204: skip realignment
+#####Fix:v0.4.1 20260207: only realignment
+parse_parser.add_argument( '--realign_algo', metavar = "realignment_algorithm", default='blat', type=str, choices=['edlib', 'blat'])
+parse_parser.add_argument( '--skip_realign', default=False, action="store_true", dest='skip_realign')
+parse_parser.add_argument( '--only_realign', default=False, action="store_true", dest='only_realign')
+
 #since v0.3.2, samtools and these options are not used.
 parse_parser.add_argument( '--samtools_path', type = str, default = None)
 parse_parser.add_argument( '--samtools_params', type = str, default = "-q 20 -BQ0 -d 10000000")
+
 parse_parser.set_defaults(func = run_realignment_filter)
 
 
@@ -106,6 +116,8 @@ parse_parser.set_defaults(func = run_simple_repeat_filter)
 ####################
 args = parser.parse_args()
 args.func(args)
+
+
 
 if 'realignment' in sys.argv:
 	print( 'end mutfilter:', datetime.datetime.now() )

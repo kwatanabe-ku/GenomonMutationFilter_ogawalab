@@ -13,26 +13,16 @@ remove_chr = re.compile( '\^.' )
 min_indel = 2
 
 ############################################################
-def ReadRefGenome(chr, start, end, reference_genome):
-    #1-indexed
-    grange = "{}:{}-{}".format(chr, start, end)
-    items = pysam.faidx(reference_genome, grange).strip('\n').split('\n')
-    bases = [x for x in items if x[0] != '>'][0]
-    
-    return bases
+def ReadRefGenome(chr, start, end, genome_fa):
+    #start: 0-indexed
+    return genome_fa.fetch(chr, start, end).upper()
         
 ############################################################
-def pickupindel(chr, start, end, bamfile, search_length, reference_genome, mapping_quality_thres, exclude_sam_flags):
+def pickupindel(chr, start, end, reads, search_length, genome_fa):
 
     indel           = auto_vivification()
     indels_multiple = auto_vivification()
 
-    #exclude sam flags and MAPQ threshold
-    reads = list(bamfile.fetch(chr, start-search_length, end+search_length))
-    reads = [read for read in reads
-                if read.flag & exclude_sam_flags == 0 and \
-                   read.mapping_quality >= mapping_quality_thres
-            ]
     reads_indel = [read for read in reads if len(read.get_blocks()) > 1]
     
     if len(reads_indel) > 1:
@@ -51,7 +41,7 @@ def pickupindel(chr, start, end, bamfile, search_length, reference_genome, mappi
                     indel_bases = 'N'*( blocks[k+1][0] - block[1] ) # you not need know exact bases.
                     key = '\t'.join( [chr, str(indel_start), "", indel_bases] )
                     indel_type  = '-'
-                
+                    
                 #insertion
                 else:
                     aligned_pairs = read.get_aligned_pairs()
@@ -78,12 +68,15 @@ def pickupindel(chr, start, end, bamfile, search_length, reference_genome, mappi
                     if n_indel >= min_indel:
                         # Reading fasta only in deletion with reads more than min_indel, to minimize reading.
                         if indeltype == '-':
-                            start = int(key.split('\t')[1]) + 1
-                            end   = start + len(key.split('\t')[3]) - 1
-                            bases = ReadRefGenome(chr, start, end, reference_genome)
-                            key   = '\t'.join( key.split('\t')[:3] + [bases] )
-                    
-                        indels_multiple[ indeltype ][ key ] = n_indel
+                            indel_start = int(key.split('\t')[1])
+                            indel_end   = indel_start + len(key.split('\t')[3])
+                            bases = ReadRefGenome(chr, indel_start, indel_end, genome_fa)
+                            key2   = '\t'.join( key.split('\t')[:3] + [bases] )
+                        
+                            indels_multiple[ indeltype ][ key2 ] = (n_indel, indel[ indeltype ][ key ])
+                        else:
+                            indels_multiple[ indeltype ][ key ] = (n_indel, indel[ indeltype ][ key ])
+                            #indel[ indeltype ][ key ]: list of qnames
                           
     return indels_multiple
 
@@ -147,22 +140,26 @@ def makeseq(refseq, starts, refs, alts, start_original, window):
     return seq
 
 ############################################################
-def makeEachReference(chr, start, end, ref, alt, indelpos, indelref, indelalt, output1, output2, window, reference_genome):
+def makeEachReference(chr, start, end, ref, alt, indelpos, indelref, indelalt, window, genome_fa):
     
-    ref_seq = ""
-    label = ','.join([chr, str(start), str(end), ref, alt])
-    range = chr + ":" + str(int(start) - window + 1) +"-"+ str(int(end) + window)
-    for item in pysam.faidx(reference_genome, range):
-        if item[0] == ">": continue
-        ref_seq = ref_seq + item.rstrip('\n').upper()
-        ref_seq = ref_seq.replace('>', '')
-        ref_seq = ref_seq.replace(range, '')
+    # ref_seq = ""
+    # label = ','.join([chr, str(start), str(end), ref, alt])
+    # range = chr + ":" + str(int(start) - window + 1) +"-"+ str(int(end) + window)
+    # for item in pysam.faidx(reference_genome, range):
+    #     if item[0] == ">": continue
+    #     ref_seq = ref_seq + item.rstrip('\n').upper()
+    #     ref_seq = ref_seq.replace('>', '')
+    #     ref_seq = ref_seq.replace(range, '')
+        
+    ref_seq = genome_fa.fetch(chr, max(0, start - window), end + window).upper()
         
     indelpos -= 1 #0-based
         
+    seq_snv          = makeseq(ref_seq, [start], [ref], [alt], start, window)
+    seq_indel        = makeseq(ref_seq, [indelpos], [indelref], [indelalt], start, window)
     seq_indelwithsnv = makeseq(ref_seq, [start, indelpos], [ref, indelref], [alt, indelalt], start, window)
-    seq_indel = makeseq(ref_seq, [indelpos], [indelref], [indelalt], start, window)
-    seq_snv = makeseq(ref_seq, [start], [ref], [alt], start, window)
+    
+    return seq_snv, seq_indel, seq_indelwithsnv
     # seq = ref_seq
     # shift = (indelpos + 1) - (start + 1)
     
@@ -173,29 +170,29 @@ def makeEachReference(chr, start, end, ref, alt, indelpos, indelref, indelalt, o
     # elif indelalt == "-":
         # seq = seq[0:(window + shift)] + seq[window + shift + len(indelref):]
 
-    hOUT = open(output1, 'w')    
+    # hOUT = open(output1, 'w')    
     
-    print('>' + label + "_alt", file=hOUT)
-    print(seq_snv, file=hOUT)
-    print('>' + label + "_ref", file=hOUT)
-    print(seq_indel, file=hOUT)
+    # print('>' + label + "_alt", file=hOUT)
+    # print(seq_snv, file=hOUT)
+    # print('>' + label + "_ref", file=hOUT)
+    # print(seq_indel, file=hOUT)
     
-    hOUT.close()
+    # hOUT.close()
     
-    if seq_indelwithsnv is not None:
+    # if seq_indelwithsnv is not None:
         
-        hOUT = open(output2, 'w')    
+    #     hOUT = open(output2, 'w')    
         
-        print('>' + label + "_alt", file=hOUT)
-        print(seq_indelwithsnv, file=hOUT)
-        print('>' + label + "_ref", file=hOUT)
-        print(seq_indel, file=hOUT)
+    #     print('>' + label + "_alt", file=hOUT)
+    #     print(seq_indelwithsnv, file=hOUT)
+    #     print('>' + label + "_ref", file=hOUT)
+    #     print(seq_indel, file=hOUT)
         
-        hOUT.close()
+    #     hOUT.close()
     
-    else:
-        if os.path.isfile(output2):
-            os.remove(output2)
+    # else:
+    #     if os.path.isfile(output2):
+    #         os.remove(output2)
     
     
     # # for insertion
@@ -212,5 +209,3 @@ def makeEachReference(chr, start, end, ref, alt, indelpos, indelref, indelalt, o
     
     
     
-
-                            

@@ -38,7 +38,11 @@ def run_realignment_filter(arg):
                     arg.cruciform_filter,
                     arg.cruciform_search_window,
                     arg.cruciform_min_matchrate,
+                    arg.calc_as_xs,
                     arg.search_length_indel,
+                    arg.realign_algo,
+                    arg.skip_realign,
+                    arg.only_realign,
                     arg.debug
                 )
     realignf.filter(arg.bam1, arg.bam2, arg.output, arg.target_mutation_file)

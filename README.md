@@ -21,9 +21,9 @@ You can choose realignment using blat.
 ## Run
 
 ```
-usage: mutfilter_0.4.0 realignment [-h] -t TARGET_MUTATION_FILE -1 BAM1 [-2 BAM2]
+usage: mutfilter_0.4.1 realignment [-h] -t TARGET_MUTATION_FILE -1 BAM1 [-2 BAM2]
                              -o OUTPUT -r REF_GENOME
-                             [-b BLAT_PATH] [-m tumor_min_mismatch]
+                             -b BLAT_PATH [-m tumor_min_mismatch]
                              [-M normal_max_mismatch] [-s score_difference]
                              [-w window_size] [-d max_depth]
                              [-F exclude_sam_flags] [--header]
@@ -39,7 +39,7 @@ usage: mutfilter_0.4.0 realignment [-h] -t TARGET_MUTATION_FILE -1 BAM1 [-2 BAM2
 ```
 
 ```
-usage: mutfilter_0.4.0 indel [-h] -t TARGET_MUTATION_FILE -2 BAM2 [-A SAMPLE1]
+usage: mutfilter_0.4.1 indel [-h] -t TARGET_MUTATION_FILE -2 BAM2 [-A SAMPLE1]
                        [-B SAMPLE2] -o OUTPUT [-l search_length] [-n neighbor]
                        [-d min_depth] [-m min_mismatch]
                        [-a allele_frequency_thres] [--header] -s SAMTOOLS_PATH
@@ -47,7 +47,7 @@ usage: mutfilter_0.4.0 indel [-h] -t TARGET_MUTATION_FILE -2 BAM2 [-A SAMPLE1]
 ```
 
 ```
-usage: mutfilter_0.4.0 breakpoint [-h] -t TARGET_MUTATION_FILE -2 BAM2 [-A SAMPLE1]
+usage: mutfilter_0.4.1 breakpoint [-h] -t TARGET_MUTATION_FILE -2 BAM2 [-A SAMPLE1]
                             [-B SAMPLE2] -o OUTPUT [-d max_depth]
                             [-c min_clip_size] [-j junc_num_thres]
                             [-m mapping_quality_thres] [-F exclude_sam_flags]
@@ -55,6 +55,6 @@ usage: mutfilter_0.4.0 breakpoint [-h] -t TARGET_MUTATION_FILE -2 BAM2 [-A SAMPL
 ```
 
 ```
-usage: mutfilter_0.4.0 simplerepeat [-h] -t TARGET_MUTATION_FILE -o OUTPUT -S
+usage: mutfilter_0.4.1 simplerepeat [-h] -t TARGET_MUTATION_FILE -o OUTPUT -S
                               SIMPLE_REPEAT_DB [--header] [-O {vcf,anno}]
 ```

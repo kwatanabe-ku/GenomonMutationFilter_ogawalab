@@ -5,8 +5,9 @@ import pysam, re, subprocess, os, Levenshtein, math
 
 class cruciform_filter:
 
-    complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A', 'N': 'N'}
-
+    complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A', 'N': 'N',
+                  'M':'N', 'R':'N', 'Y':'N', 'W':'N', 'K':'N', 'S':'N', 'B':'N'}
+                  
     def __init__(self,
                 reference_genome,
                 search_window,
@@ -260,12 +261,8 @@ class cruciform_filter:
         
             if reobj is not None:
                 invreads.append(read)
-                if self.debug_mode:
-                    print('inverse. readname: {}. query_sequence: {}'.format(read.qname, q_seq))
             else:
                 noinvreads.append(read)
-                if self.debug_mode:
-                    print('not inverse. readname: {}. query_sequence: {}'.format(read.qname, q_seq))
                     
         if len(noinvreads) > 0:
         
