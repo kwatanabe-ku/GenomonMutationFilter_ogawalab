@@ -1,5 +1,70 @@
 genomon_mutation_filter
 
+v0.4.2 2026/12/07
+
+###realignment###
+
+新機能
+*--read_metrics オプションの追加
+ 腫瘍リードの読み取り指標18列を average_AS-XS の直後に出力する（pairでは列名の末尾に _tumor）。MedianBQ_ref/alt、MedianMAPQ_ref/alt、MedianTLEN_ref/alt、altリードの変異からインサートの端・リードの端（soft-clipを含む）・整列部分の端までの距離の中央値と標準偏差、F1R2_ref/alt・F2R1_ref/alt（ペアリードのフラグメント数；非ペアリードは数えない）、NM_alt（mutation clusterと同じ数え方のミスマッチ数の平均）、ALF_alt（AS÷リード長の中央値）。
+ ref と alt の両方を含むフラグメントは除く。--max_depth 以上で処理しない変異は18列とも "---"、上限未満で適格リードが0本のときは方向4列を 0 とする。
+ 列名は mutil 0.6.3 の header_names.py と同じ定義。Genomon では mutil filter にも --read_metrics を指定する（mutil 0.6.2 とは組み合わせない）。
+*--tmp_dir オプションの追加（既定は $TMPDIR、未設定ならシステムの一時ディレクトリ）
+ BLAT の一時ファイルをプロセスごとのディレクトリに作り、終了時に削除する（--debug のときは最後の BLAT の FASTA と PSL を出力先に残す）。
+
+判定の変更・統一（出力の値が変わる）
+*read metrics（18列）・cruciform filter・AS-XS の ref/alt を、realignment（BLAT、--realign_algo edlib なら edlib）のリード名・mate ごとの判定に統一した（--skip_realign では従来どおり変異位置の整列塩基で判定）。変異位置がリード上で整列していないリード（soft-clip、欠失の中）は cruciform filter と位置に依存する指標（MedianBQ、ReadEndDist、AlignEndDist）から除く（InsertEndDist と AS-XS には含める）。
+*同じリード名・mate のレコードが複数あるときは最初のレコードだけで判定する（BLAT・edlib および read metrics・cruciform・AS-XS すべてで一貫）。--debug でも通常と同じ集計経路を使う。
+*cruciform filter の対象から proper pair 条件を外した（--cruciform_search_window の既定値は従来どおり 100；腕の間隔が 100 bp を超える折り返しアーチファクトが目立つ場合は 500 推奨）。照合する末端は変異のリード上の位置から両端（soft-clip を含む）までの距離が近い方とし、等距離なら右端を取る。indel 付近で終わり BWA が indel を表さずに整列したリードも BLAT が alt と判定すれば対象となるため、alt リードがリード端に偏った indel では read_inv が増える。
+*AS-XS の対象から proper pair 条件を外し、AS と XS の両タグを持つリードはタグの値を使い、欠くリードだけを bwa mem で再整列（キャッシュ・遅延ロード）する。
+*UMI 重複除去（--removedup_byumi、--removedup_duplex）をリードごとのタグで判定するようにした。ZA/ZB を持つリードは markdup 規則、RX のみを持つリードは同じ RX で始点・終点の差がグループ代表（先頭リード固定）から --removedup_thres 以内の全グループと比較して mean base quality 最大のリードを残す（連鎖防止；TLEN=0・非ペア・mate 未マップ・別染色体は保持）。UMI タグのないリードは残す。
+*variantPairNum_normal_allmapq に mapping quality が --mapping_quality 未満のリードをすべて含めるようにし、正常側がすべて低 MAPQ の部位でも計数する（--mapping_quality 0 では低 MAPQ リードがないため "---"）。
+
+不具合修正・高速化・堅牢化
+*同一候補の腫瘍・正常・低 MAPQ 正常を1回の BLAT で整列し、同一処理済み配列の重複を除いて PSL を直接採点・集計する。
+*cruciform filter で末端配列の取得を1リード1回にし、同一配列は候補ごとに1回だけ照合して最初の一致で探索を止める（距離は rapidfuzz の Indel 距離で従来の Levenshtein 距離（重み 1,1,2）と同じ）。正常リード取得窓を前後3塩基に短縮。
+*--header 指定時の異常終了、参照配列の小文字や D/H/V・未定義塩基による逆相補エラー、参照区間の端での ALT 配列構築、CRAM の参照配列指定（--ref_genome を使用）、imp から importlib への移行（Python 3.12 以降対応）を修正。未使用オプション（-m, -M, --samtools_path, --samtools_params）の警告出力と --removedup_duplex の help 記載を追加。
+*wrapper で OPENBLAS_NUM_THREADS=1 を設定し、各サブコマンドが必要なモジュールだけを読み込む。全4サブコマンドで出力を一時ファイル経由で原子的に置換する。
+
+###breakpoint###
+*supporting read 数が同じ breakpoint が複数ある場合の距離比較で終点側にも始点座標を使っていた問題を修正（distance_from_breakpoint が変わることがある）。
+*深さの確認（BAM の count）を候補ごとに1回にした（2回実行していた）。
+
+###indel###
+*mpileup の塩基列を正規表現で宣言された長さ・全 IUPAC 符号（挿入配列中の */# 含む）で解析し、samtools の異常終了で停止するようにした。
+
+
+v0.4.1 2024/04/25-2026/02/07
+
+###realignment###
+
+新機能
+*--realign_algoオプションの追加 (default: blat, edlib/blatから選択)
+ edlibを指定すると、refとaltの配列への編集距離を比べてカウントする（--score_differenceによる判定は行わない）
+*--skip_realignオプションの追加
+ realignmentによるカウントを行わず、cruciform filterとAS-XSの計算のみを行う
+*--only_realignオプションの追加
+ realignmentによるカウントのみを行い、近傍indel、cruciform filter、AS-XSの計算を行わない（mutfilter_realign_split.shで使用）
+*--calc_as_xsオプションの追加
+ alt readかつproper pairのtumorのリードについて、AS-XSの平均をaverage_AS-XS列に出力する。AS/XSタグがない場合はbwa memでalignmentし直す
+ edlib, cffi, bwapyのライブラリが必要（impを使用しているためpython3.12以降では動かない）（v0.4.2でimportlibに変更）
+
+修正点
+*readの抽出方法を変更した
+ ±search_length_indelの範囲で1回だけreadを抽出し、realignmentには変異箇所の前後3塩基にかかるリードを使用する（以前は前後2塩基）
+*window内のリード数がmax_depth×2本以上の場合は、近傍indelの判定を行わない（"---"を出力）
+*mapping qualityで除外した後にリードが0本の場合、カウントを"---"にした（以前は0）
+ normalのリードがすべてmapping quality=0の場合、normalのカウント、p値、variantPairNum_normal_allmapqがすべて"---"になる
+*variantPairNum_normal_allmapqの計算方法を変更した
+ mapping quality=0のリードのみをrealignmentし直し、通常のalt readと合わせて数える（0 < mapping quality < 閾値のリードは含まない）（v0.4.2で閾値未満のリードをすべて含めるように変更）
+*--base_quality > 0の場合のNへの置換を、blatを使う場合はindelにも行うようにした（edlibの場合はSNVのみ）
+*cruciform filterの対象リードを変更した
+ realignmentに使うリード（前後3塩基、mapping qualityでの除外とUMIによる重複除去を行った後）のうち、altを持つproper pairのリードを使う。base qualityの条件はなくなった（v0.4.2でproper pairの条件をなくした）
+*UMIによる重複除去で、ZA/ZBタグを持たないリードが混ざっている場合にエラーで止まっていた問題を修正した（重複除去を行わずにそのまま使う）（v0.4.2でリードごとのタグで判定するように変更）
+*参照配列の取得をpysamのFastaFile.fetchに変更した
+ 以前の方法では、chr1のように小文字を含むcontig名の参照配列で配列の先頭に"CHR1:..."が残り、alt配列が正しく作られていなかった
+*高速化（normalと近傍indelの判定ではmutation clusterの計算を省略、--base_quality 0の場合はNへの置換を省略、bamの読み直しを削減）
+注意：--headerを指定するとエラーで止まる（v0.4.0から）（v0.4.2で修正）
 
 
 v0.4.0 2023/05/10
@@ -19,6 +84,21 @@ v0.4.0 2023/05/10
 *--removedup_duplexオプションの追加
 　duplex sequence(prismでconsensusを作成した場合)の場合は、removedup_byumiの代わりにこちらを使用したほうが良いと思われる
 　なお、両方指定した場合はremovedup_byumiが無視される
+*wrapper(mutfilter_0.4.0)は環境変数の設定のみを行い、オプションの定義はrun、本体はrun_main.pyに移した
+*Levenshteinライブラリが必要（どのサブコマンドでも読み込まれる）
+*cruciform filterの既定値は --cruciform_search_window 100, --cruciform_min_matchrate 0.9
+ 対象はproper pairのalt readのみ（mapping quality >= --mapping_quality、SNVではbase quality >= --base_quality）。まず完全一致を探し、なければLevenshtein距離で判定する
+ （v0.4.1で対象リードを変更：realignmentに使うリードのうちaltを持つproper pair。base qualityの条件はなくなった）
+*UMIによる重複除去は、先頭のリードがZAタグとRXタグの両方を持つ場合のみ行う（以前はZAタグのみ）（v0.4.1で、ZA/ZBタグのないリードが混ざる場合にエラーで止まる問題を修正）（v0.4.2でリードごとのタグで判定するように変更）
+*IUPACコードの塩基(R, M, Yなど)を含むMDタグ・リードに対応した
+*染色体の先頭付近で、参照配列の範囲が負の座標にならないようにした
+###breakpoint###
+*supporting read数が同じbreakpointが複数ある場合、変異箇所に近いものを選ぶようにした（距離の比較はv0.4.2で修正）
+*列名をmismatch_countからbp_mismatch_countに変更した
+###indel###
+*列名をindel_mismatch_count / indel_mismatch_rateに変更し、rateを小数点以下3桁で出力するようにした
+注意：realignmentで--headerを指定するとエラーで止まる。またheaderにread_inv / read_notinvの列がない（v0.4.1でheaderの列は追加されたが、エラーは未修正）（エラーはv0.4.2で修正）
+訂正：--removedup_duplexは--removedup_byumiと同じ処理を行う（RXタグを使うconsensus用の処理には到達しない）。（v0.4.2で、RXのみを持つリードにはconsensus用の処理を行うように変更）また、normalでは両方を指定すると重複除去が2回行われる
 
 
 v0.3.2 2023/01/04
@@ -35,6 +115,12 @@ v0.3.2 2023/01/04
  わずかに出力結果は変わるが最終的な結果に影響を与えるほどのものではない
 　（indelを探す際のmapping qualityのしきい値を元々のrealignment filterと同じにしたため少し候補indelが変化する）
 　（複数のindelで同じようにvariant readが少なくなる場合、indel_infoに選ばれるものが少し変わる）
+*headerの列名をデータの列と一致させた（pair 15列、single 13列）
+*MDタグにACGTN以外の文字を含むリードでエラーになる問題を修正した
+*mapping qualityで除外した後にリードが0本の場合に、UMIによる重複除去でエラーになる問題を修正した
+*近傍indelの探索では、mpileupの既定で除外されていたproper pairでないリードも使うようになった（除外するフラグは--exclude_sam_flagsに統一）（v0.4.1で、realignmentと同じ1回の抽出結果を使うように変更）
+*wrapperから、同じディレクトリにあるgenomon_mutation_filter_032を読み込むようにした（固定パスを廃止）（v0.4.0でpython3.11を使うshスクリプトに変更）
+訂正：不要になったオプションの名前は--samtools_path / --samtools_params
 
 v0.3.1 2022/11/23
 
@@ -67,6 +153,23 @@ v0.3.1 2022/11/23
 修正
 *hardclipは無視して、soft-clipのみカウント
  (prism pipelineではhardclipはtrimされたadaptorを示すため)
+*近傍indelの判定のため、--search_length_indel (default: 40), --samtools_path（必須）, --samtools_params (default: "-q 20 -BQ0 -d 10000000") を追加。samtoolsが必要になった（v0.3.2でpysamに変更し、samtools関係のオプションは不要に）
+*variantPairNum_normal_allmapq, Num_mapq0_tumor / Rate_mapq0_tumor列を出力
+ variantPairNum_normal_allmapqは、normalにmapping quality=0のリードがある場合のみ全リードでrealignmentし直して計算する（v0.4.1でmapping quality=0のリードのみをrealignmentし直す方法に変更）
+*blatのスコアの計算方法を変更した（matches - nCount - target側のgap長。以前はmisMatchesとquery側のgap長も引いていた）
+*-m/--tumor_min_mismatch, -M/--normal_max_mismatchによる行の除外をやめた（オプションは受け付けるが使用しない）
+*リードが0本の箇所は、カウントを0ではなく"---"で出力する（v0.4.1で、mapping qualityで除外した後に0本の場合も"---"に変更）
+*処理時間とメモリ使用量が増えた（SNVごとのsamtools mpileup、indel候補ごとのrealignment、normalのmapping quality=0のリードのrealignmentによる）（v0.3.2、v0.4.1で高速化）
+*wrapperのpythonとimport先を固定パス(旧環境固有の固定パス)で指定している（v0.3.2でwrapperと同じ場所を参照するように変更、v0.4.0でpython3.11を使うshスクリプトに変更）
+訂正：
+ ・オプションに短い形式(-q, -Q, -v)はない（--mapping_quality, --base_quality, --mutation_clusterのみ）
+ ・--mapping_qualityはnormalにも適用される（mapping qualityを無視するのはvariantPairNum_normal_allmapqの計算のみ）
+ ・--base_qualityは、指定した数値「未満」のbaseをNに置換する
+ ・このversionの--headerで出力されるheaderは、データの列数と一致しない（v0.3.2で修正）
+ ・上記「readを抽出する際に、…前後2塩基まで含めて抽出する」は、v0.4.1で前後3塩基に変更
+ ・上記「indelの場合は予期せぬ結果を招くため置換しません」は、v0.4.1でblatを使う場合はindelにも置換するように変更
+ ・上記の--removedup_byumiは、v0.4.0で先頭のリードがZAとRXの両方を持つ場合のみ動くように変更、v0.4.1でZA/ZBのないリードが混ざる場合のエラーを修正
+ ・下記の技術情報のうち、--output-QNAMEと-xは近傍indelの探索でのみ使用しており、--reverse-delは使用していない
 
     
     

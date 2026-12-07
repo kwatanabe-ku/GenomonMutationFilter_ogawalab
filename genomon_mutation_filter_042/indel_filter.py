@@ -1,11 +1,42 @@
-import sys
 import os
 import re
 import pysam
 import argparse
 import logging
 import subprocess
+import tempfile
 import auto_vivification as autov
+
+
+PILEUP_MARKS = re.compile(r'\^.|\$|([+-])([0-9]+)')
+
+
+def parse_read_bases(read_bases):
+    """(bases without the read start/end marks and the indels, [(type, declared bases)]) of an mpileup read-base
+    column. v0.4.2 (2026/11/29): read left to right with the declared indel lengths, so a '^' mark skips its
+    mapping-quality character (also '+', '-' or a digit), lengths of any number of digits and inserted bases with
+    '*'/'#' pads or any IUPAC code are read whole (a regular expression on A/C/G/T/N/R/M before).
+    v0.4.2 (2026/12/01): the marks are found with one regular expression instead of character by character (the
+    same result)."""
+    if '+' not in read_bases and '-' not in read_bases:
+        if '^' not in read_bases and '$' not in read_bases:
+            return read_bases, []
+        return PILEUP_MARKS.sub('', read_bases), []
+    kept = []
+    indels = []
+    cursor = 0
+    while True:
+        m = PILEUP_MARKS.search(read_bases, cursor)
+        if m is None:
+            kept.append(read_bases[cursor:])
+            break
+        kept.append(read_bases[cursor:m.start()])
+        cursor = m.end()
+        if m.group(1):
+            num = int(m.group(2))
+            indels.append((m.group(1), read_bases[cursor:cursor + num]))
+            cursor += num
+    return ''.join(kept), indels
 
 #
 # Class definitions
@@ -19,8 +50,6 @@ class Indel_filter:
         self.min_mismatch = min_mismatch
         self.af_thres = af_thres
         self.neighbor = neighbor
-        self.target = re.compile( '([\+\-])([0-9]+)([ACGTNRMacgtnrm]+)' )
-        self.remove_chr = re.compile( '\^.' )
         self.header_flag = header_flag
         self.samtools_path = samtools_path
         self.samtools_params = samtools_params
@@ -29,31 +58,32 @@ class Indel_filter:
     ############################################################
     def filter_main(self, chr, start, end, ref, alt, in_bam):
 
-        max_mismatch_count = 0
-        max_mismatch_rate = 0
         region = chr +":"+str(max(0, (start - self.search_length + 1))) +"-"+ str(end + self.search_length)
 
         cmd_list = [self.samtools_path,'mpileup']
         cmd_list.extend(self.samtools_params.split(" "))
         cmd_list.extend(['-r', region, in_bam])
         
-        FNULL = open(os.devnull, 'w')
+        with tempfile.TemporaryFile() as stderr:
+            with subprocess.Popen(cmd_list, stdout=subprocess.PIPE, stderr=stderr, text=True) as pileup:
+                try:
+                    result = self.count_pileup(pileup.stdout, start, end)
+                except BaseException:
+                    pileup.terminate()
+                    raise
+                status = pileup.wait()
+                if status:
+                    stderr.seek(0, os.SEEK_END)
+                    stderr.seek(max(0, stderr.tell() - 8192))
+                    raise RuntimeError(f'samtools mpileup failed for {in_bam} at {region} (exit {status}): '
+                                       + stderr.read().decode(errors='replace').strip())
+                return result
 
-        ####
-        # print region
-        pileup = subprocess.Popen(cmd_list, stdout=subprocess.PIPE, stderr = FNULL)
-        end_of_pipe = pileup.stdout
-        for mpileup in end_of_pipe:
-            # print mpileup.rstrip()
-
-            #
-            # Prepare mpileup data
-            #
-            # mp_list = str( mpileup.translate( None, '\n' ) ).split( '\t' )
-            if sys.version_info.major == 3:
-                mp_list = mpileup.decode().strip('\n').split( '\t' )
-            else:
-                mp_list = mpileup.strip('\n').split( '\t' )
+    def count_pileup(self, lines, start, end):
+        max_mismatch_count = 0
+        max_mismatch_rate = 0
+        for mpileup in lines:
+            mp_list = mpileup.rstrip('\n').split('\t')
             mp_list_len = len( mp_list )
             coordinate = mp_list[ 0:3 ]
 
@@ -84,40 +114,23 @@ class Indel_filter:
 
             #
             # Look for deletion/insertion and save info in 'indel' dictionary
+            # (type: + or -, bases: the declared number of inserted/deleted bases), removing them,
+            # '^' with its mapping quality and '$' from the read bases
             #
-            #   ([\+\-])[0-9]+[ACGTNacgtn]+
-            #
-            # m.group(1): + or - (deletion/insertion)
-            # m.group(2): number of deletion/insertion
-            # m.group(3): nucleotides
-            #
-            deleted = 0
-            iter = self.target.finditer( read_bases )
-            for m in iter:
-                site = m.start()
-                type = m.group( 1 )
-                num = m.group( 2 )
-                bases = m.group( 3 )[ 0:int( num ) ]
+            read_bases, indels_at_site = parse_read_bases( read_bases )
+            for type, bases in indels_at_site:
                 if bases.islower():
                     strand = ( '-', '+' )
                 else:
                     strand = ( '+', '-' )
 
-                key = '\t'.join( coordinate + [ bases.upper() ] )
+                # '#' is the reverse-strand form of the '*' pad
+                key = '\t'.join( coordinate + [ bases.upper().replace( '#', '*' ) ] )
                 if type in indel and key in indel[ type ]:
                     indel[ type ][ key ][ strand[ 0 ] ] += 1
                 else:
                     indel[ type ][ key ][ strand[ 0 ] ] = 1
                     indel[ type ][ key ][ strand[ 1 ] ] = 0
-
-                read_bases = read_bases[ 0:site - deleted ] + read_bases[ site + int(num) + len( num ) + 1 - deleted: ]
-                deleted += 1 + len( num ) + int( num )
-
-            #
-            # Remove '^.' and '$'
-            #
-            read_bases = self.remove_chr.sub( '', read_bases )
-            read_bases = read_bases.replace( '$', '' )
 
             #
             # Error check
@@ -149,41 +162,24 @@ class Indel_filter:
                                 max_mismatch_count = mismatch_count
                                 max_mismatch_rate  = mismatch_rate
                                 
-        pileup.stdout.close()
-        pileup.wait()
-        FNULL.close()
         return (max_mismatch_count, max_mismatch_rate)
 
 
     ############################################################
     def filter_main_anno(self, in_mutation_file, in_bam, output, thread_idx, is_multi_thread):
 
-        srcfile = open(in_mutation_file,'r')
-        if is_multi_thread:
-            hResult = open(output,'w')
-        else:
-            hResult = open(output,'a')
+        with open(in_mutation_file, 'r') as srcfile, open(output, 'w' if is_multi_thread else 'a') as result:
+            if self.header_flag and thread_idx == 1:
+                srcfile.readline()
 
-        if self.header_flag and thread_idx == 1:
-            # skip header
-            srcfile.readline()
-
-        for line in srcfile:
-            line = line.rstrip()
-            itemlist = line.split('\t')
-    
-            # input file is annovar format (not zero-based number)
-            chr, start, end, ref, alt  = (itemlist[0], (int(itemlist[1]) - 1), int(itemlist[2]), itemlist[3], itemlist[4])
-
-            max_mismatch_count, max_mismatch_rate = self.filter_main(chr, start, end, ref, alt, in_bam)            
-            
-            ####
-            if(max_mismatch_count <= self.min_mismatch or max_mismatch_rate <= self.af_thres):
-                print(line +"\t"+ str(max_mismatch_count) +"\t"+ str('{0:.3f}'.format(float(max_mismatch_rate))), file=hResult) 
-
-        ####
-        hResult.close()
-        srcfile.close()
+            for line in srcfile:
+                line = line.rstrip()
+                items = line.split('\t')
+                # ANNOVAR coordinates are 1-based.
+                chr, start, end, ref, alt = items[0], int(items[1]) - 1, int(items[2]), items[3], items[4]
+                count, rate = self.filter_main(chr, start, end, ref, alt, in_bam)
+                if count <= self.min_mismatch or rate <= self.af_thres:
+                    print(f'{line}\t{count}\t{rate:.3f}', file=result)
 
 
     ############################################################
@@ -197,13 +193,11 @@ class Indel_filter:
     ############################################################
     def filter(self, in_mutation_file, in_bam, output):
     
-        with open(output, 'w') as w:
-            if self.header_flag:
-                self.Print_header(in_mutation_file, w)
-        self.filter_main_anno(in_mutation_file, in_bam, output, 1, False)
-        
-        
-        for idx in range(1, 2): 
-            if os.path.exists(in_mutation_file +"."+str(idx)): os.unlink(in_mutation_file +"."+str(idx))
-            if os.path.exists(output +"."+str(idx)): os.unlink(output +"."+str(idx))
-        
+        parent = os.path.dirname(os.path.abspath(output))
+        with tempfile.TemporaryDirectory(prefix='.mutfilter_indel.', dir=parent) as tmp:
+            result = os.path.join(tmp, 'result')
+            with open(result, 'w') as handle:
+                if self.header_flag:
+                    self.Print_header(in_mutation_file, handle)
+            self.filter_main_anno(in_mutation_file, in_bam, result, 1, False)
+            os.replace(result, output)

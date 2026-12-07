@@ -11,7 +11,7 @@ sys.path = [os.path.dirname(__file__)] + sys.path
 ####################
 # top level parser
 parser = argparse.ArgumentParser( description = 'genomon_mutation_filter' )
-parser.add_argument("--version", action = "version", version = "GenomonMutationFilter-0.4.1")
+parser.add_argument("--version", action = "version", version = "GenomonMutationFilter-0.4.2")
 if '--version' in sys.argv:
 	args = parser.parse_args()
 	
@@ -30,8 +30,8 @@ parse_parser.add_argument( '-2', '--bam2', help = '2nd bam file ( control )', ty
 parse_parser.add_argument( '-o', '--output', help = 'Output text file', type = str, default = None, required = True)
 parse_parser.add_argument( '-r', '--ref_genome', help = 'Reference genome', type = str, default = None , required = True)
 parse_parser.add_argument( '-b', '--blat_path', type = str, default = None, required = True)
-parse_parser.add_argument( '-m', '--tumor_min_mismatch', metavar = "tumor_min_mismatch", default='0', type=int)
-parse_parser.add_argument( '-M', '--normal_max_mismatch', metavar = "normal_max_mismatch", default='100000', type=int)
+parse_parser.add_argument( '-m', '--tumor_min_mismatch', metavar = "tumor_min_mismatch", default='0', type=int, help = 'not used since v0.3.1 (accepted with a warning)')
+parse_parser.add_argument( '-M', '--normal_max_mismatch', metavar = "normal_max_mismatch", default='100000', type=int, help = 'not used since v0.3.1 (accepted with a warning)')
 parse_parser.add_argument( '-s', '--score_difference', metavar = "score_difference", default='5', type=int)
 parse_parser.add_argument( '-w', '--window_size', metavar = "window_size", default='200', type=int)
 parse_parser.add_argument( '-d', '--max_depth', metavar = "max_depth", default='5000', type=int)
@@ -43,12 +43,13 @@ parse_parser.add_argument( '--base_quality', metavar = "base_quality", default='
 parse_parser.add_argument( '--mutation_cluster', metavar = "mutation_cluster", default='1000', type=int)
 #####Fix:v0.3.0 20221114: UMIがある場合に指定するとPCRerrorによってinsert長が変わったために除去されなかったpotential duplicateを除去する
 parse_parser.add_argument( '--removedup_byumi', action="store_true",  default=False,  dest='removedup_byumi')
-parse_parser.add_argument( '--removedup_duplex', action="store_true",  default=False,  dest='removedup_duplex')
+parse_parser.add_argument( '--removedup_duplex', action="store_true",  default=False,  dest='removedup_duplex', help = 'the same processing as --removedup_byumi')
 #####Fix:v0.3.0 20221114: removedup_byumim, removedup_duplexを指定した場合、何bpまでのずれを重複とみなすか
 parse_parser.add_argument( '--removedup_thres', metavar = "removedup_thres", default='4', type=int)
 #####Fix:v0.4.0 20230509: cruciform filter用
 #周辺の回文構造を探す幅
 parse_parser.add_argument( '--cruciform_filter', action="store_true", default=False, dest='cruciform_filter')
+#####Fix:v0.4.2: default remains 100; every alt read is checked (proper pairs only before)
 parse_parser.add_argument( '--cruciform_search_window', metavar = "cruciform_search_window", default='100', type=int)
 parse_parser.add_argument( '--cruciform_min_matchrate', metavar = "cruciform_min_matchrate", default='0.9', type=float)
 
@@ -63,10 +64,15 @@ parse_parser.add_argument( '--debug', action="store_true",  default=False,  dest
 parse_parser.add_argument( '--realign_algo', metavar = "realignment_algorithm", default='blat', type=str, choices=['edlib', 'blat'])
 parse_parser.add_argument( '--skip_realign', default=False, action="store_true", dest='skip_realign')
 parse_parser.add_argument( '--only_realign', default=False, action="store_true", dest='only_realign')
+#####v0.4.2: read metrics and the directory of the blat files
+parse_parser.add_argument( '--read_metrics', default=False, action="store_true", dest='read_metrics',
+                           help = 'add the 18 read-metric columns of the tumour reads after average_AS-XS (mutil >= 0.6.3 needs --read_metrics then)')
+parse_parser.add_argument( '--tmp_dir', type = str, default = None,
+                           help = 'directory for the blat files (default $TMPDIR, else the system temporary directory; --debug keeps them next to the output)')
 
-#since v0.3.2, samtools and these options are not used.
-parse_parser.add_argument( '--samtools_path', type = str, default = None)
-parse_parser.add_argument( '--samtools_params', type = str, default = "-q 20 -BQ0 -d 10000000")
+#since v0.3.2, samtools and these options are not used (accepted with a warning since v0.4.2).
+parse_parser.add_argument( '--samtools_path', type = str, default = None, help = 'not used since v0.3.2 (accepted with a warning)')
+parse_parser.add_argument( '--samtools_params', type = str, default = "-q 20 -BQ0 -d 10000000", help = 'not used since v0.3.2 (accepted with a warning)')
 
 parse_parser.set_defaults(func = run_realignment_filter)
 

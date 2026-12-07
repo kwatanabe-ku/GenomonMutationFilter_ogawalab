@@ -3,6 +3,7 @@ import sys
 import os
 import re
 import logging
+import tempfile
 
 #
 # Class definitions
@@ -22,10 +23,8 @@ class Breakpoint_filter:
         print(line +"\t"+ str(max_junc_cnt) +"\t"+str(dist), file=file_handle) 
         
         
+    # v0.4.2 (2026/12/01): the depth check (samfile.count) is made once, in filter_sites (it was made twice)
     def filter_main(self, chr, start, end, samfile):
-
-        if samfile.count(chr, start, (start+1)) >= self.max_depth:
-            return ('---', '---')
 
         bp_dict = {}
         max_junc_pos = int(0)
@@ -103,7 +102,8 @@ class Breakpoint_filter:
             or (int(juncPos_current) <= end <= int(juncPos_current) + self.min_clip_size)):
 
                 tmp_sdist = abs(start - int(juncPos_current))
-                tmp_edist = abs(start - int(juncPos_current))
+                #####Fix:v0.4.2: the end-side distance uses the end coordinate (the start was used for both)
+                tmp_edist = abs(end   - int(juncPos_current))
                 tmp_dist = tmp_sdist if tmp_sdist < tmp_edist else tmp_edist
 
                 if (bp_dict[key]["+"] + bp_dict[key]["-"]) > (max_junc_cnt_p + max_junc_cnt_m) or ((bp_dict[key]["+"] + bp_dict[key]["-"]) == (max_junc_cnt_p + max_junc_cnt_m) and (tmp_dist < dist) ):
@@ -121,7 +121,17 @@ class Breakpoint_filter:
         return (dist, (max_junc_cnt_p + max_junc_cnt_m))
 
                 
+    #####v0.4.2 (2026/11/29): the result is written in the output directory and moved into place when complete, so a
+    # failed run leaves no partial output and an existing output unchanged
     def filter(self, in_mutation_file, in_bam, output):
+
+        parent = os.path.dirname(os.path.abspath(output))
+        with tempfile.TemporaryDirectory(prefix='.mutfilter_breakpoint.', dir=parent) as tmp:
+            result = os.path.join(tmp, 'result')
+            self.filter_sites(in_mutation_file, in_bam, result)
+            os.replace(result, output)
+
+    def filter_sites(self, in_mutation_file, in_bam, output):
    
         samfile = pysam.AlignmentFile(in_bam, "rb")
 
@@ -153,3 +163,4 @@ class Breakpoint_filter:
         ####
         hResult.close()
         srcfile.close()
+        samfile.close()

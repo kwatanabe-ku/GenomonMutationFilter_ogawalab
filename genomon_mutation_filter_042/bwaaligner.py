@@ -1,7 +1,6 @@
 import argparse
 from collections import namedtuple
-import importlib
-import imp
+import importlib.util
 import os
 import sys
 
@@ -17,24 +16,26 @@ def get_shared_lib(name):
     :param name: name of shared library to find.
 
     :returns: FFI shared library object.
+
+    v0.4.2: the file is located with importlib.util.find_spec, which finds it without importing it (bwalib is not an
+    importable Python module; the imp module used before was removed in Python 3.12).
     """
-    try:
-        # after 'python setup.py install' we should be able to do this
-        lib_file = importlib.import_module(name).__file__
-    except Exception as e:
-        try:
-            # after 'python setup.py develop' this should work
-            lib_file = imp.find_module(name)[1]
-        except Exception as e:
-            raise ImportError('Cannot locate C library "{}".'.format(name))
-        else:
-            lib_file = os.path.abspath(lib_file)
-    finally:
-        library = ffi.dlopen(lib_file)
-    return library
+    spec = importlib.util.find_spec(name)
+    if spec is None or not spec.origin:
+        raise ImportError('Cannot locate C library "{}".'.format(name))
+    return ffi.dlopen(os.path.abspath(spec.origin))
 
 
-libbwa = get_shared_lib('bwalib')
+# v0.4.2: the C library is loaded when the first BwaAligner is made (realignment of a read lacking the AS/XS tags),
+# not when this module is imported.
+libbwa = None
+
+
+def load_libbwa():
+    global libbwa
+    if libbwa is None:
+        libbwa = get_shared_lib('bwalib')
+    return libbwa
 
 ffi.cdef("""
   ////////////////////////////////
@@ -197,6 +198,7 @@ class BwaAligner(object):
             on the bwa mem command line.
 
         """
+        load_libbwa()
         self.index_base = index.encode()
         self._cigchar = "MIDSH"
 

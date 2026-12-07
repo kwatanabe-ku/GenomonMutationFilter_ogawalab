@@ -5,17 +5,31 @@ import os
 import math
 import argparse
 import logging
-from realignment_filter import realignment_filter
-from indel_filter import Indel_filter
-from breakpoint_filter import Breakpoint_filter
-from simple_repeat_filter import Simple_repeat_filter
+# v0.4.2 (2026/11/29): each filter is imported by its subcommand, so indel, breakpoint and simplerepeat do not load
+# scipy, edlib, rapidfuzz or bwa
 
 
 #
 # Main
 #
-def run_realignment_filter(arg):
+#####v0.4.2: options of realignment that are accepted but not used
+UNUSED_REALIGNMENT_OPTIONS = {'-m': 'v0.3.1', '--tumor_min_mismatch': 'v0.3.1', '-M': 'v0.3.1',
+                              '--normal_max_mismatch': 'v0.3.1', '--samtools_path': 'v0.3.2',
+                              '--samtools_params': 'v0.3.2'}
 
+
+def warn_unused_options(argv):
+    for token in argv:
+        name = token.split('=', 1)[0]
+        if name in UNUSED_REALIGNMENT_OPTIONS:
+            print('mutfilter realignment: warning: %s is not used since %s and has no effect' %
+                  (name, UNUSED_REALIGNMENT_OPTIONS[name]), file=sys.stderr)
+
+
+def run_realignment_filter(arg):
+    from realignment_filter import realignment_filter
+
+    warn_unused_options(sys.argv[2:])
     logging.info( 'realignment filter start')
     #####Fix:v0.3.0 20221114: removedup_byumi, removedup_thresを追加
     #####Fix:v0.3.2 20230104: debugを追加
@@ -43,13 +57,16 @@ def run_realignment_filter(arg):
                     arg.realign_algo,
                     arg.skip_realign,
                     arg.only_realign,
-                    arg.debug
+                    arg.debug,
+                    read_metrics = arg.read_metrics,
+                    tmp_dir = arg.tmp_dir
                 )
     realignf.filter(arg.bam1, arg.bam2, arg.output, arg.target_mutation_file)
     logging.info( 'realignment filter end')
 
 
 def run_indel_filter(arg):
+    from indel_filter import Indel_filter
 
     logging.info( 'indel filter start')
     indelf = Indel_filter(
@@ -67,6 +84,7 @@ def run_indel_filter(arg):
 
 
 def run_breakpoint_filter(arg):
+    from breakpoint_filter import Breakpoint_filter
 
     logging.info( 'breakpoint filter start')
     bpf = Breakpoint_filter(
@@ -82,6 +100,7 @@ def run_breakpoint_filter(arg):
 
 
 def run_simple_repeat_filter(arg):
+    from simple_repeat_filter import Simple_repeat_filter
 
     logging.info( 'simple repeat filter start')
     simplef = Simple_repeat_filter(

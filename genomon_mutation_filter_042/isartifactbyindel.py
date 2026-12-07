@@ -82,7 +82,7 @@ def pickupindel(chr, start, end, reads, search_length, genome_fa):
 
     
 ############################################################
-def makeseq(refseq, starts, refs, alts, start_original, window):
+def makeseq(refseq, starts, refs, alts, ref_start):
 
     #sort 1.start 2.insertion is before SNV and deletion
     #in python, sort is stable.
@@ -110,7 +110,7 @@ def makeseq(refseq, starts, refs, alts, start_original, window):
                       ('insertion', 'SNV'):1}
         
     seq = copy.copy(refseq)
-    shift = window-start_original
+    shift = -ref_start
     #shift: 2つ以上変異を組み込むと、先にindelが入った場合に場所がずれていくので、そこを修正するため
     
     for n, (start, ref, alt, muttype) in enumerate(zip(starts, refs, alts, muttypes)):
@@ -142,23 +142,14 @@ def makeseq(refseq, starts, refs, alts, start_original, window):
 ############################################################
 def makeEachReference(chr, start, end, ref, alt, indelpos, indelref, indelalt, window, genome_fa):
     
-    # ref_seq = ""
-    # label = ','.join([chr, str(start), str(end), ref, alt])
-    # range = chr + ":" + str(int(start) - window + 1) +"-"+ str(int(end) + window)
-    # for item in pysam.faidx(reference_genome, range):
-    #     if item[0] == ">": continue
-    #     ref_seq = ref_seq + item.rstrip('\n').upper()
-    #     ref_seq = ref_seq.replace('>', '')
-    #     ref_seq = ref_seq.replace(range, '')
-        
-    ref_seq = genome_fa.fetch(chr, max(0, start - window), end + window).upper()
-        
-    indelpos -= 1 #0-based
-        
-    seq_snv          = makeseq(ref_seq, [start], [ref], [alt], start, window)
-    seq_indel        = makeseq(ref_seq, [indelpos], [indelref], [indelalt], start, window)
-    seq_indelwithsnv = makeseq(ref_seq, [start, indelpos], [ref, indelref], [alt, indelalt], start, window)
-    
+    ref_start = max(0, start - window)
+    ref_seq = genome_fa.fetch(chr, ref_start, end + window).upper()
+
+    indelpos -= 1  # Convert the ANNOVAR position to 0-based.
+    seq_snv = makeseq(ref_seq, [start], [ref], [alt], ref_start)
+    seq_indel = makeseq(ref_seq, [indelpos], [indelref], [indelalt], ref_start)
+    seq_indelwithsnv = makeseq(ref_seq, [start, indelpos], [ref, indelref], [alt, indelalt], ref_start)
+
     return seq_snv, seq_indel, seq_indelwithsnv
     # seq = ref_seq
     # shift = (indelpos + 1) - (start + 1)

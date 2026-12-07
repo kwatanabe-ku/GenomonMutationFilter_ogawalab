@@ -3,6 +3,7 @@ import os
 import re
 import logging
 import pysam
+import tempfile
 
 #
 # Class definitions
@@ -47,7 +48,17 @@ class Simple_repeat_filter:
 
 
     ############################################################
+    #####v0.4.2 (2026/11/29): the result is written in the output directory and moved into place when complete, so a
+    # failed run leaves no partial output and an existing output unchanged
     def filter(self, in_mutation_file, output):
+
+        parent = os.path.dirname(os.path.abspath(output))
+        with tempfile.TemporaryDirectory(prefix='.mutfilter_simplerepeat.', dir=parent) as tmp:
+            result = os.path.join(tmp, 'result')
+            self.filter_sites(in_mutation_file, result)
+            os.replace(result, output)
+
+    def filter_sites(self, in_mutation_file, output):
     
         tb = pysam.TabixFile(self.simple_repeat_db)
 
@@ -76,3 +87,4 @@ class Simple_repeat_filter:
         ####
         hResult.close()
         srcfile.close()
+        tb.close()

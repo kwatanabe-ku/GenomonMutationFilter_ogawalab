@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 
-import pysam, re, subprocess, os, Levenshtein, math
+import pysam, re, subprocess, os, math
+# v0.4.2 (2026/11/29): rapidfuzz Indel distance (= Levenshtein.distance with weights (1, 1, 2)); one implementation, faster
+from rapidfuzz.distance import Indel
 
 
 class cruciform_filter:
 
+    # v0.4.2: every IUPAC code is defined (D, H and V were missing; ambiguity codes stay N as before) and the reference
+    # is upper-cased before the lookup (lower-case bases raised a TypeError)
     complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A', 'N': 'N',
-                  'M':'N', 'R':'N', 'Y':'N', 'W':'N', 'K':'N', 'S':'N', 'B':'N'}
+                  'M':'N', 'R':'N', 'Y':'N', 'W':'N', 'K':'N', 'S':'N', 'B':'N', 'D':'N', 'H':'N', 'V':'N'}
                   
     def __init__(self,
                 reference_genome,
@@ -38,7 +42,8 @@ class cruciform_filter:
         srcfile = open(in_mutation_file,'r')
         hResult = open(output,'w')
         
-        tumor_samfile = pysam.Samfile(in_tumor_bam, "rb")
+        # v0.4.2: CRAM is decoded with the given reference, not the one named in the UR: tag of its header
+        tumor_samfile = pysam.Samfile(in_tumor_bam, "rb", reference_filename=self.reference_genome)
         genome_fa     = pysam.FastaFile(self.reference_genome)
         
         for line in srcfile:
@@ -202,10 +207,11 @@ class cruciform_filter:
         
     def getterminalseq(self, read, pos_0ind, ref, alt):
         pos_seq = read.get_reference_positions(full_length=True).index(pos_0ind)
-        pos_seq_align = read.get_reference_positions().index(pos_0ind)
-        
+
+        # v0.4.2 (2026/12/01): the end nearer to the variant in the read, soft clips included (before: the half of the
+        # aligned part that held the variant); on a tie, the right end as before
         #left clip
-        if pos_seq_align < read.reference_length /2:
+        if pos_seq < len(read.query_sequence) - 1 - pos_seq:
             if alt == '-': #deletion
                 q_seq = read.query_sequence[:pos_seq+1]
             elif ref == '-': #insertion
@@ -225,17 +231,41 @@ class cruciform_filter:
                     
     def fuzzy_search(self, query, text):
         query_len = len(query)
+        query_n = query.count('N')
+        max_dist = math.ceil((1-self.min_matchrate) * query_len)
         matches = []
         for i in range(len(text) - query_len + 1):
             substring = text[i:i + query_len]
-            # indel is treated as ins + del
-            # weights muts be integer
-            distance = Levenshtein.distance(query, substring, weights=(1,1,2))/2\
-                        - query.count('N') - substring.count('N')
+            # indel is treated as ins + del (a substitution costs 2)
+            distance = Indel.distance(query, substring)/2 - query_n - substring.count('N')
             # if distance <= self.max_error:
-            if distance <= math.ceil((1-self.min_matchrate) * query_len):
+            if distance <= max_dist:
                 matches.append((i, substring, distance))
         return matches
+
+    def has_fuzzy_match(self, query, text, text_n=None):
+        """Whether fuzzy_search(query, text) finds a match; stops at the first matching offset. text_n: the
+        cumulative N counts of text (text_n[i] = N among text[:i])."""
+        query_len = len(query)
+        query_n = query.count('N')
+        max_dist = math.ceil((1-self.min_matchrate) * query_len)
+        if text_n is None:
+            text_n = self.cumulative_n(text)
+        for i in range(len(text) - query_len + 1):
+            substring_n = text_n[i + query_len] - text_n[i]
+            # a distance above the cutoff cannot pass and is returned as cutoff + 1; others are exact
+            cutoff = 2 * (max_dist + query_n + substring_n)
+            distance = Indel.distance(query, text[i:i + query_len], score_cutoff=cutoff)/2 - query_n - substring_n
+            if distance <= max_dist:
+                return True
+        return False
+
+    @staticmethod
+    def cumulative_n(text):
+        counts = [0]
+        for base in text:
+            counts.append(counts[-1] + (base == 'N'))
+        return counts
                     
     #SNPを考慮していない
     def checkinv(self, mutreads, genome_fa, chr, start, end, ref, alt, search_window):
@@ -245,36 +275,41 @@ class cruciform_filter:
         else:
             pos_0ind = start
         
-        ref_seq = genome_fa.fetch(chr, max(0, start-search_window), end+search_window)
-        ref_seq = "".join(self.complement.get(base) for base in reversed(str(ref_seq)))
+        ref_seq = genome_fa.fetch(chr, max(0, start-search_window), end+search_window).upper()
+        ref_seq = "".join(self.complement.get(base, 'N') for base in reversed(str(ref_seq)))
     
         if self.debug_mode: print('inverse sequence: ' + ref_seq)
             
+        # v0.4.2 (2026/11/29): the terminal sequence of a read is taken once, each distinct sequence of the site is
+        # searched once, and the approximate search stops at the first match (has_fuzzy_match); same reads and order
         invreads   = []
-        noinvreads = []
+        tempreads  = []
+        exact = {}
         for read in mutreads:
         
             q_seq = self.getterminalseq(read, pos_0ind, ref, alt)
             
             # Using regex: N base -> "."
-            reobj = re.search(q_seq.replace('N','.'), ref_seq)
+            found = exact.get(q_seq)
+            if found is None:
+                found = exact[q_seq] = re.search(q_seq.replace('N','.'), ref_seq) is not None
         
-            if reobj is not None:
+            if found:
                 invreads.append(read)
             else:
-                noinvreads.append(read)
+                tempreads.append((read, q_seq))
                     
-        if len(noinvreads) > 0:
+        noinvreads = []
+        if len(tempreads) > 0:
         
-            tempreads  = noinvreads
-            noinvreads = [] 
-            
-            for k, read in enumerate(tempreads):
-                tempSeq = self.getterminalseq(read, pos_0ind, ref, alt)
+            ref_n = self.cumulative_n(ref_seq)
+            fuzzy = {}
+            for read, tempSeq in tempreads:
+                found = fuzzy.get(tempSeq)
+                if found is None:
+                    found = fuzzy[tempSeq] = self.has_fuzzy_match(tempSeq, ref_seq, ref_n)
                 
-                matches = self.fuzzy_search(tempSeq, ref_seq)
-                
-                if len(matches) > 0:
+                if found:
                     invreads.append(read)
                 else:
                     noinvreads.append(read)
